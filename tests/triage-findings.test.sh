@@ -22,6 +22,7 @@ STAGE2='durabletask C2 reference (/rope.''pyz)'
 C2_PRIMARY='durabletask C2 reference (check.git-''service.com)'
 C2_SECONDARY='Mini Shai-Hulud C2 domain (t.m-''kosche.com)'
 XHR='XMLHttpRequest prototype modification detected - MEDIUM RISK'
+WALLET='Ethereum wallet address patterns detected'
 ENV_LOW='LOW:Potentially suspicious environment variable access'
 EXFIL_HIGH='HIGH:Credential patterns with potential exfiltration'
 
@@ -78,6 +79,10 @@ passes_with() {
   report "$ok" "$name"
 }
 
+advisory() {
+  passes_with "$1" "medium=1 low=0 suppressed=0" "$2"
+}
+
 blocks() {
   local name=$1 finding=$2 ok=no file msg; shift 2
   file=${finding#*|}; msg=${file#*|}; file=${file%%|*}
@@ -104,8 +109,41 @@ passes_with "suppressed: every verified finding in one report" \
 for msg in "$MODELS" "$AUDIO" "$STAGE2" "$ENV_LOW"; do
   blocks "blocks another package: $msg" "HIGH|node_modules/other-pkg/index.js|$msg"
 done
-passes_with "advisory, not suppressed, in another package: $XHR" \
-  "medium=1 low=0 suppressed=0" "MEDIUM|node_modules/other-pkg/index.js|$XHR"
+advisory "advisory, not suppressed, in another package: $XHR" "MEDIUM|node_modules/other-pkg/index.js|$XHR"
+
+for file in \
+  src/not_node_modules/expo-audio/build/ExpoAudio.js \
+  node_modules/expo-audio/build/ExpoAudio.js.evil.js \
+  vendor/node_modules/expo-audio/build/ExpoAudio.js \
+  node_modules/other-pkg/node_modules/expo-audio/build/ExpoAudio.js \
+  node_modules/.pnpm/expo-audio@1.0.0/node_modules/expo-audio/build/ExpoAudio.js
+do
+  blocks "blocks a path that only contains a reviewed one: $file" "HIGH|$file|$AUDIO"
+done
+
+while read -r pkg file msg; do
+  store="node_modules/.pnpm/${pkg//\//+}@1.0.0/node_modules"
+  for at in "$store/$pkg/$file" "node_modules/$pkg/$file"; do
+    passes_with "suppressed: $at" "medium=0 low=0 suppressed=1" "MEDIUM|$at|$msg"
+  done
+  for at in \
+    "src/$pkg/$file" \
+    "src/not_node_modules/$pkg/$file" \
+    "vendor/node_modules/$pkg/$file" \
+    "vendor/$store/$pkg/$file" \
+    "node_modules/$pkg-plus/$file" \
+    "node_modules/other-pkg/$pkg/$file" \
+    "node_modules/other-pkg/node_modules/$pkg/$file" \
+    "node_modules/.pnpm/other-pkg@1.0.0/node_modules/other-pkg/node_modules/$pkg/$file"
+  do
+    advisory "not suppressed: $at" "MEDIUM|$at|$msg"
+  done
+done <<PACKAGES
+formdata-polyfill FormData.js $XHR
+@amplitude/analytics-core lib/cjs/observers/network.js $XHR
+@noble/ed25519 index.js $WALLET
+@faker-js/faker dist/index.js $WALLET
+PACKAGES
 
 blocks "blocks a lookalike package name" "HIGH|node_modules/expo-audio-plus/build/ExpoAudio.js|$AUDIO"
 blocks "blocks an unreviewed file in expo-audio" "HIGH|node_modules/expo-audio/build/index.js|$AUDIO"
